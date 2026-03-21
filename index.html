@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>支出管理</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; margin: 0; padding: 0; }
+    body { background: #FAF8F5; font-family: 'Noto Sans JP','Hiragino Sans','Yu Gothic',sans-serif; }
+    input[type=date]::-webkit-calendar-picker-indicator { opacity: 0.4; cursor: pointer; }
+    input[type=number] { -moz-appearance: textfield; }
+    input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+    @keyframes slideDown { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:translateY(0); } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    button { transition: opacity 0.12s, transform 0.12s; cursor: pointer; }
+    button:active { opacity: 0.72; transform: scale(0.97); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useCallback } = React;
+
+    // ============================================================
+    //  ★ GASデプロイ後にこのURLを書き換えてください ★
+    // ============================================================
+    const GAS_URL = "YOUR_GAS_WEB_APP_URL_HERE";
+    // ============================================================
+
+    const CATEGORIES = ["食費","交際費","日用品","ファッション","美容費","特別費","投資・学習","書籍代"];
+    const MONTHLY_BUDGETS = {
+      食費:40000, 交際費:25000, 日用品:10000, ファッション:10000,
+      美容費:16500, 特別費:10000, "投資・学習":10000, 書籍代:2000,
+    };
+    const CAT_COLORS = {
+      食費:"#E07B54", 交際費:"#D4935A", 日用品:"#6A9EC2", ファッション:"#9B7EC8",
+      美容費:"#C87EA8", 特別費:"#B89A4E", "投資・学習":"#4EAAB0", 書籍代:"#5BA882",
+    };
+    const CAT_BG = {
+      食費:"#FDF2EE", 交際費:"#FDF5EE", 日用品:"#EEF5FB", ファッション:"#F5F0FC",
+      美容費:"#FCF0F7", 特別費:"#FAF6EC", "投資・学習":"#EEF7F8", 書籍代:"#EEF7F3",
+    };
+    const T = {
+      bg:"#FAF8F5", card:"#FFFFFF", border:"#EDE9E3",
+      text:"#2C2825", sub:"#8A8278", muted:"#BCB6AE",
+      accent:"#C07A4F", accentBg:"#FDF2EB", accentLight:"#F8E8DC",
+      success:"#5BA882", danger:"#C95F45",
+    };
+
+    function fmt(n) { return "¥" + Math.round(n).toLocaleString("ja-JP"); }
+    function getQuarter(m) { return m<=3?1:m<=6?2:m<=9?3:4; }
+
+    function defaultBudgets() {
+      const monthly = {...MONTHLY_BUDGETS};
+      const quarterly = {}, yearly = {};
+      CATEGORIES.forEach(c => { quarterly[c]=monthly[c]*3; yearly[c]=monthly[c]*12; });
+      return { monthly, quarterly, yearly };
+    }
+
+    // GAS API呼び出し
+    async function gasGet() {
+      const res = await fetch(`${GAS_URL}?action=getAll`);
+      return res.json();
+    }
+    async function gasPost(payload) {
+      const res = await fetch(GAS_URL, {
+        method:"POST",
+        body: JSON.stringify(payload),
+      });
+      return res.json();
+    }
+
+    function App() {
+      const [view, setView]           = useState("input");
+      const [records, setRecords]     = useState({});
+      const [budgets, setBudgets]     = useState(defaultBudgets);
+      const [form, setForm]           = useState({ date:new Date().toISOString().slice(0,10), category:"食費", amount:"", memo:"" });
+      const [submitted, setSubmitted] = useState(false);
+      const [loading, setLoading]     = useState(true);
+      const [saving, setSaving]       = useState(false);
+      const [error, setError]         = useState("");
+      const [editBudget, setEditBudget] = useState({type:"monthly", cat:null, val:""});
+      const [viewMonth, setViewMonth] = useState(() => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
+      });
+
+      // 初回データ読み込み
+      useEffect(() => {
+        setLoading(true);
+        gasGet()
+          .then(data => {
+            if (data.records) setRecords(data.records);
+            if (data.budgets) setBudgets(data.budgets);
+          })
+          .catch(() => setError("データの読み込みに失敗しました。GAS URLを確認してください。"))
+          .finally(() => setLoading(false));
+      }, []);
+
+      async function addRecord() {
+        if (!form.amount || isNaN(Number(form.amount)) || Number(form.amount) <= 0) return;
+        setSaving(true);
+        try {
+          await gasPost({ action:"addRecord", date:form.date, category:form.category, amount:Number(form.amount), memo:form.memo });
+          // ローカルにも即時反映
+          const key = `${form.date}__${form.category}`;
+          setRecords(prev => ({
+            ...prev,
+            [key]: { date:form.date, category:form.category, amount:(prev[key]?.amount||0)+Number(form.amount) }
+          }));
+          setForm(f => ({...f, amount:"", memo:""}));
+          setSubmitted(true);
+          setTimeout(() => setSubmitted(false), 2200);
+        } catch {
+          setError("保存に失敗しました。通信環境を確認してください。");
+        } finally {
+          setSaving(false);
+        }
+      }
+
+      async function saveBudgetsToGAS(newBudgets) {
+        setBudgets(newBudgets);
+        try {
+          await gasPost({ action:"saveBudgets", budgets:newBudgets });
+        } catch {
+          setError("予算の保存に失敗しました。");
+        }
+      }
+
+      function getMonthlyTotals(ym) {
+        const t={}; CATEGORIES.forEach(c=>t[c]=0);
+        Object.values(records).forEach(r=>{ if(String(r.date).startsWith(ym)) t[r.category]=(t[r.category]||0)+r.amount; });
+        return t;
+      }
+      function getQuarterTotals(year,q) {
+        const months=[1,2,3].map(i=>`${year}-${String((q-1)*3+i).padStart(2,"0")}`);
+        const t={}; CATEGORIES.forEach(c=>t[c]=0);
+        Object.values(records).forEach(r=>{ if(months.some(m=>String(r.date).startsWith(m))) t[r.category]=(t[r.category]||0)+r.amount; });
+        return t;
+      }
+      function getYearTotals(year) {
+        const t={}; CATEGORIES.forEach(c=>t[c]=0);
+        Object.values(records).forEach(r=>{ if(String(r.date).startsWith(String(year))) t[r.category]=(t[r.category]||0)+r.amount; });
+        return t;
+      }
+      function getDaysInMonth(ym) { const [y,m]=ym.split("-").map(Number); return new Date(y,m,0).getDate(); }
+
+      function exportCSV() {
+        const days=getDaysInMonth(viewMonth);
+        const header=["日付",...CATEGORIES,"合計"].join(",");
+        const rows=[];
+        for(let d=1;d<=days;d++){
+          const date=`${viewMonth}-${String(d).padStart(2,"0")}`;
+          const row=[date]; let total=0;
+          CATEGORIES.forEach(c=>{ const amt=records[`${date}__${c}`]?.amount||0; total+=amt; row.push(amt); });
+          row.push(total); rows.push(row.join(","));
+        }
+        const blob=new Blob(["\uFEFF"+[header,...rows].join("\n")],{type:"text/csv;charset=utf-8;"});
+        const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+        a.download=`支出_${viewMonth}.csv`; a.click();
+      }
+
+      function getDayRecords(ym) {
+        const days=getDaysInMonth(ym), result=[];
+        for(let d=1;d<=days;d++){
+          const date=`${ym}-${String(d).padStart(2,"0")}`, dayData={date,day:d,cats:{}};
+          let hasData=false;
+          CATEGORIES.forEach(c=>{ const k=`${date}__${c}`; if(records[k]){dayData.cats[c]=records[k].amount;hasData=true;} });
+          if(hasData) result.push(dayData);
+        }
+        return result;
+      }
+
+      const monthlyTotals=getMonthlyTotals(viewMonth);
+      const [viewYear]=viewMonth.split("-").map(Number);
+      const viewQ=getQuarter(Number(viewMonth.split("-")[1]));
+      const quarterTotals=getQuarterTotals(viewYear,viewQ);
+      const yearTotals=getYearTotals(viewYear);
+      const totalSpentMonth=Object.values(monthlyTotals).reduce((a,b)=>a+b,0);
+      const totalBudgetMonth=Object.values(budgets.monthly).reduce((a,b)=>a+b,0);
+      const remainMonth=totalBudgetMonth-totalSpentMonth;
+      const overBudget=remainMonth<0;
+      const dayRecords=getDayRecords(viewMonth);
+
+      function ProgressBar({spent,budget,color}) {
+        const pct=budget>0?Math.min((spent/budget)*100,100):0;
+        return (
+          <div style={{background:"#F0EDE8",borderRadius:99,height:6,overflow:"hidden",marginTop:6}}>
+            <div style={{width:`${pct}%`,height:"100%",borderRadius:99,background:spent>budget?T.danger:color,transition:"width 0.5s ease"}} />
+          </div>
+        );
+      }
+
+      function BudgetRow({cat,spent,budget,color}) {
+        const remaining=budget-spent, over=remaining<0;
+        const pct=budget>0?Math.min((spent/budget)*100,100):0;
+        return (
+          <div style={{padding:"13px 0",borderBottom:`1px solid ${T.border}`}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div style={{display:"flex",alignItems:"center",gap:10}}>
+                <div style={{width:32,height:32,borderRadius:10,background:CAT_BG[cat],display:"flex",alignItems:"center",justifyContent:"center",fontSize:13,color,fontWeight:700}}>{cat[0]}</div>
+                <span style={{fontSize:15,color:T.text,fontWeight:500}}>{cat}</span>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <span style={{fontSize:15,color:over?T.danger:T.text,fontWeight:700}}>{fmt(spent)}</span>
+                <span style={{fontSize:12,color:T.muted,marginLeft:4}}>/ {fmt(budget)}</span>
+              </div>
+            </div>
+            <ProgressBar spent={spent} budget={budget} color={color} />
+            <div style={{display:"flex",justifyContent:"space-between",marginTop:4}}>
+              <span style={{fontSize:11,color:T.muted}}>{Math.round(pct)}%</span>
+              <span style={{fontSize:12,color:over?T.danger:T.success,fontWeight:600}}>{over?`▲ ${fmt(-remaining)} 超過`:`残 ${fmt(remaining)}`}</span>
+            </div>
+          </div>
+        );
+      }
+
+      const card={background:T.card,borderRadius:18,padding:20,marginBottom:16,boxShadow:"0 2px 16px rgba(80,60,40,0.07)"};
+      const inputBase={width:"100%",background:T.bg,border:`1.5px solid ${T.border}`,borderRadius:11,padding:"11px 14px",color:T.text,fontSize:15,outline:"none",fontFamily:"inherit"};
+
+      // ローディング画面
+      if (loading) return (
+        <div style={{minHeight:"100vh",background:T.bg,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:16}}>
+          <div style={{width:36,height:36,border:`3px solid ${T.border}`,borderTop:`3px solid ${T.accent}`,borderRadius:"50%",animation:"spin 0.8s linear infinite"}} />
+          <div style={{fontSize:14,color:T.sub}}>データを読み込んでいます...</div>
+        </div>
+      );
+
+      return (
+        <div style={{minHeight:"100vh",background:T.bg,color:T.text,maxWidth:480,margin:"0 auto"}}>
+
+          {/* エラーバナー */}
+          {error && (
+            <div style={{background:T.danger,color:"#fff",padding:"12px 16px",fontSize:13,fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <span>{error}</span>
+              <button onClick={()=>setError("")} style={{background:"none",border:"none",color:"#fff",fontSize:18,lineHeight:1}}>×</button>
+            </div>
+          )}
+
+          {/* HEADER */}
+          <div style={{background:"#fff",borderBottom:`1px solid ${T.border}`,padding:"18px 22px 0",position:"sticky",top:0,zIndex:10,boxShadow:"0 1px 10px rgba(80,60,40,0.06)"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+              <div>
+                <div style={{fontSize:11,color:T.muted,letterSpacing:3,textTransform:"uppercase",marginBottom:3}}>My Budget</div>
+                <div style={{fontSize:22,fontWeight:800,color:T.text,letterSpacing:-0.5}}>支出管理</div>
+              </div>
+              <div style={{background:overBudget?"#FDF0ED":T.accentBg,borderRadius:14,padding:"10px 16px",textAlign:"right",border:`1px solid ${overBudget?"#F0D0C8":T.accentLight}`}}>
+                <div style={{fontSize:11,color:T.muted,marginBottom:2}}>{viewMonth.replace("-","年")}月</div>
+                <div style={{fontSize:19,fontWeight:800,color:overBudget?T.danger:T.accent}}>{fmt(totalSpentMonth)}</div>
+                <div style={{fontSize:11,color:overBudget?T.danger:T.success,fontWeight:600}}>
+                  {overBudget?`▲ ${fmt(-remainMonth)} 超過`:`残 ${fmt(remainMonth)}`}
+                </div>
+              </div>
+            </div>
+            <div style={{display:"flex"}}>
+              {[["input","入力"],["monthly","集計"],["budget","予算設定"]].map(([v,label])=>(
+                <button key={v} onClick={()=>setView(v)} style={{
+                  flex:1,padding:"11px 0",background:"none",border:"none",
+                  borderBottom:view===v?`2.5px solid ${T.accent}`:"2.5px solid transparent",
+                  color:view===v?T.accent:T.sub,fontSize:14,fontWeight:view===v?700:400,letterSpacing:0.2,
+                }}>{label}</button>
+              ))}
+            </div>
+          </div>
+
+          <div style={{padding:"18px 16px"}}>
+
+            {/* INPUT */}
+            {view==="input" && (
+              <div>
+                {submitted && (
+                  <div style={{background:T.success,borderRadius:13,padding:"14px 18px",marginBottom:16,textAlign:"center",fontSize:15,fontWeight:700,color:"#fff",boxShadow:"0 4px 18px rgba(91,168,130,0.28)",animation:"slideDown 0.3s ease"}}>
+                    記録しました ✓
+                  </div>
+                )}
+                <div style={card}>
+                  <div style={{fontSize:13,color:T.sub,fontWeight:600,marginBottom:14}}>新しい支出を記録</div>
+
+                  <div style={{marginBottom:15}}>
+                    <label style={{fontSize:12,color:T.sub,display:"block",marginBottom:6,fontWeight:600}}>日付</label>
+                    <input type="date" value={form.date} onChange={e=>setForm(f=>({...f,date:e.target.value}))} style={inputBase} />
+                  </div>
+
+                  <div style={{marginBottom:15}}>
+                    <label style={{fontSize:12,color:T.sub,display:"block",marginBottom:6,fontWeight:600}}>カテゴリ</label>
+                    <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+                      {CATEGORIES.map(c=>(
+                        <button key={c} onClick={()=>setForm(f=>({...f,category:c}))} style={{
+                          padding:"7px 15px",borderRadius:22,
+                          background:form.category===c?CAT_COLORS[c]:CAT_BG[c],
+                          border:form.category===c?"none":`1.5px solid ${CAT_COLORS[c]}44`,
+                          color:form.category===c?"#fff":CAT_COLORS[c],
+                          fontSize:13,fontWeight:600,
+                          boxShadow:form.category===c?`0 3px 12px ${CAT_COLORS[c]}40`:"none",
+                        }}>{c}</button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{marginBottom:15}}>
+                    <label style={{fontSize:12,color:T.sub,display:"block",marginBottom:6,fontWeight:600}}>金額（円）</label>
+                    <div style={{position:"relative"}}>
+                      <span style={{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",fontSize:17,color:T.muted,fontWeight:600,pointerEvents:"none"}}>¥</span>
+                      <input type="number" value={form.amount} placeholder="0"
+                        onChange={e=>setForm(f=>({...f,amount:e.target.value}))}
+                        style={{...inputBase,paddingLeft:32,fontSize:24,fontWeight:800}} />
+                    </div>
+                  </div>
+
+                  <div style={{marginBottom:20}}>
+                    <label style={{fontSize:12,color:T.sub,display:"block",marginBottom:6,fontWeight:600}}>メモ（任意）</label>
+                    <input type="text" value={form.memo} placeholder="例：ランチ、コンビニ..."
+                      onChange={e=>setForm(f=>({...f,memo:e.target.value}))} style={inputBase} />
+                  </div>
+
+                  <button onClick={addRecord} disabled={saving} style={{
+                    width:"100%",padding:15,borderRadius:13,border:"none",
+                    background:saving?"#D4A882":T.accent,
+                    color:"#fff",fontSize:16,fontWeight:700,
+                    boxShadow:saving?"none":`0 4px 18px ${T.accent}44`,
+                  }}>
+                    {saving ? "保存中..." : "記録する"}
+                  </button>
+                </div>
+
+                <div style={card}>
+                  <div style={{fontSize:13,color:T.sub,marginBottom:14,fontWeight:600}}>{form.date} の記録</div>
+                  {CATEGORIES.map(c=>{
+                    const key=`${form.date}__${c}`;
+                    if(!records[key]) return null;
+                    return (
+                      <div key={c} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 0",borderBottom:`1px solid ${T.border}`}}>
+                        <div style={{display:"flex",alignItems:"center",gap:10}}>
+                          <div style={{width:28,height:28,borderRadius:8,background:CAT_BG[c],display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,color:CAT_COLORS[c],fontWeight:700}}>{c[0]}</div>
+                          <span style={{fontSize:14,color:T.sub}}>{c}</span>
+                        </div>
+                        <span style={{fontSize:15,fontWeight:700,color:CAT_COLORS[c]}}>{fmt(records[key].amount)}</span>
+                      </div>
+                    );
+                  })}
+                  {!CATEGORIES.some(c=>records[`${form.date}__${c}`]) && (
+                    <div style={{fontSize:14,color:T.muted,textAlign:"center",padding:"16px 0"}}>この日の記録はまだありません</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* MONTHLY */}
+            {view==="monthly" && (
+              <div>
+                <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+                  <button onClick={()=>{const[y,m]=viewMonth.split("-").map(Number);setViewMonth(m===1?`${y-1}-12`:`${y}-${String(m-1).padStart(2,"0")}`);}}
+                    style={{background:T.card,border:`1px solid ${T.border}`,color:T.accent,padding:"9px 18px",borderRadius:11,fontSize:17,boxShadow:"0 1px 6px rgba(80,60,40,0.07)"}}>‹</button>
+                  <span style={{fontWeight:800,fontSize:17}}>{viewMonth.replace("-","年")}月</span>
+                  <button onClick={()=>{const[y,m]=viewMonth.split("-").map(Number);setViewMonth(m===12?`${y+1}-01`:`${y}-${String(m+1).padStart(2,"0")}`);}}
+                    style={{background:T.card,border:`1px solid ${T.border}`,color:T.accent,padding:"9px 18px",borderRadius:11,fontSize:17,boxShadow:"0 1px 6px rgba(80,60,40,0.07)"}}>›</button>
+                </div>
+
+                <div style={card}>
+                  <div style={{fontSize:13,color:T.sub,marginBottom:12,fontWeight:600}}>月間予算 進捗</div>
+                  {CATEGORIES.map(c=><BudgetRow key={c} cat={c} spent={monthlyTotals[c]||0} budget={budgets.monthly[c]} color={CAT_COLORS[c]} />)}
+                  <div style={{marginTop:14,paddingTop:14,borderTop:`1.5px solid ${T.border}`,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <span style={{fontSize:14,color:T.sub,fontWeight:600}}>月合計</span>
+                    <div>
+                      <span style={{fontSize:18,fontWeight:800,color:overBudget?T.danger:T.accent}}>{fmt(totalSpentMonth)}</span>
+                      <span style={{fontSize:12,color:T.muted,marginLeft:5}}>/ {fmt(totalBudgetMonth)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:16}}>
+                  {[["四半期","quarterly",quarterTotals],["年間","yearly",yearTotals]].map(([label,type,totals])=>{
+                    const spent=Object.values(totals).reduce((a,b)=>a+b,0);
+                    const budget=Object.values(budgets[type]).reduce((a,b)=>a+b,0);
+                    const over=spent>budget;
+                    return (
+                      <div key={type} style={{background:T.card,borderRadius:18,padding:16,boxShadow:"0 2px 16px rgba(80,60,40,0.07)"}}>
+                        <div style={{fontSize:11,color:T.muted,marginBottom:7,fontWeight:600,textTransform:"uppercase",letterSpacing:1}}>{label}予算</div>
+                        <div style={{fontSize:17,fontWeight:800,color:over?T.danger:T.text}}>{fmt(spent)}</div>
+                        <div style={{fontSize:12,color:T.muted}}>/ {fmt(budget)}</div>
+                        <ProgressBar spent={spent} budget={budget} color={T.accent} />
+                        <div style={{fontSize:12,color:over?T.danger:T.success,marginTop:5,fontWeight:600}}>
+                          {over?`▲ ${fmt(spent-budget)}`:`残 ${fmt(budget-spent)}`}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={card}>
+                  <div style={{fontSize:13,color:T.sub,marginBottom:12,fontWeight:600}}>日別明細</div>
+                  {dayRecords.length===0 && <div style={{fontSize:14,color:T.muted,textAlign:"center",padding:"20px 0"}}>記録がありません</div>}
+                  {dayRecords.map(dr=>{
+                    const dayTotal=Object.values(dr.cats).reduce((a,b)=>a+b,0);
+                    return (
+                      <div key={dr.date} style={{marginBottom:14,paddingBottom:14,borderBottom:`1px solid ${T.border}`}}>
+                        <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+                          <span style={{fontSize:13,color:T.accent,fontWeight:700}}>{dr.date.split("-")[2]}日</span>
+                          <span style={{fontSize:13,color:T.sub,fontWeight:700}}>{fmt(dayTotal)}</span>
+                        </div>
+                        {Object.entries(dr.cats).map(([c,amt])=>(
+                          <div key={c} style={{display:"flex",justifyContent:"space-between",padding:"4px 0 4px 10px"}}>
+                            <div style={{display:"flex",alignItems:"center",gap:7}}>
+                              <div style={{width:6,height:6,borderRadius:"50%",background:CAT_COLORS[c],flexShrink:0}} />
+                              <span style={{fontSize:13,color:T.sub}}>{c}</span>
+                            </div>
+                            <span style={{fontSize:13,color:CAT_COLORS[c],fontWeight:600}}>{fmt(amt)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button onClick={exportCSV} style={{width:"100%",padding:14,borderRadius:13,border:`1.5px solid ${T.border}`,background:T.card,color:T.accent,fontSize:14,fontWeight:700,boxShadow:"0 2px 8px rgba(80,60,40,0.05)"}}>
+                  CSV エクスポート　{viewMonth.replace("-","年")}月
+                </button>
+              </div>
+            )}
+
+            {/* BUDGET */}
+            {view==="budget" && (
+              <div>
+                {["monthly","quarterly","yearly"].map(type=>{
+                  const labels={monthly:"月間予算",quarterly:"四半期予算",yearly:"年間予算"};
+                  return (
+                    <div key={type} style={card}>
+                      <div style={{fontSize:13,color:T.sub,marginBottom:14,fontWeight:700}}>{labels[type]}</div>
+                      {CATEGORIES.map(c=>(
+                        <div key={c} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 0",borderBottom:`1px solid ${T.border}`}}>
+                          <div style={{display:"flex",alignItems:"center",gap:10}}>
+                            <div style={{width:30,height:30,borderRadius:9,background:CAT_BG[c],display:"flex",alignItems:"center",justifyContent:"center",fontSize:13,color:CAT_COLORS[c],fontWeight:700}}>{c[0]}</div>
+                            <span style={{fontSize:14,color:T.text,fontWeight:500}}>{c}</span>
+                          </div>
+                          {editBudget.type===type && editBudget.cat===c ? (
+                            <div style={{display:"flex",gap:7}}>
+                              <input type="number" value={editBudget.val}
+                                onChange={e=>setEditBudget(b=>({...b,val:e.target.value}))}
+                                style={{width:95,background:T.bg,border:`1.5px solid ${T.accent}`,borderRadius:9,padding:"6px 9px",color:T.text,fontSize:14,outline:"none",fontFamily:"inherit"}} />
+                              <button onClick={async()=>{
+                                const val=Number(editBudget.val);
+                                if(!isNaN(val)&&val>=0){
+                                  const nb={...budgets,[type]:{...budgets[type],[c]:val}};
+                                  await saveBudgetsToGAS(nb);
+                                }
+                                setEditBudget({type:"monthly",cat:null,val:""});
+                              }} style={{background:T.accent,border:"none",borderRadius:9,padding:"6px 13px",color:"#fff",fontWeight:700,fontSize:14}}>✓</button>
+                            </div>
+                          ):(
+                            <button onClick={()=>setEditBudget({type,cat:c,val:budgets[type][c]})}
+                              style={{background:T.accentBg,border:`1px solid ${T.accentLight}`,borderRadius:9,padding:"6px 14px",color:T.accent,fontSize:14,fontWeight:600}}>
+                              {fmt(budgets[type][c])}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      <div style={{display:"flex",justifyContent:"space-between",marginTop:12,paddingTop:12,borderTop:`1.5px solid ${T.border}`}}>
+                        <span style={{fontSize:13,color:T.sub,fontWeight:600}}>合計</span>
+                        <span style={{fontSize:16,fontWeight:800,color:T.accent}}>{fmt(Object.values(budgets[type]).reduce((a,b)=>a+b,0))}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
