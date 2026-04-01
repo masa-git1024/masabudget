@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>支出記録</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; margin: 0; padding: 0; }
+    body { background: #FAF8F5; font-family: 'Noto Sans JP','Hiragino Sans','Yu Gothic',sans-serif; }
+    input[type=number] { -moz-appearance: textfield; }
+    input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+    @keyframes slideDown { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:translateY(0); } }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    button { transition: opacity 0.12s, transform 0.1s; cursor: pointer; }
+    button:active { opacity: 0.72; transform: scale(0.97); }
+    select { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // ============================================================
+    //  ★ GASデプロイ後にこのURLを書き換えてください ★
+    // ============================================================
+    const GAS_URL = "YOUR_GAS_WEB_APP_URL_HERE";
+    // ============================================================
+
+    const CATEGORIES = ["食費","交際費","日用品","ファッション","美容費","特別費","投資・学習","書籍代"];
+
+    const CAT_COLORS = {
+      食費:"#E07B54", 交際費:"#D4935A", 日用品:"#6A9EC2", ファッション:"#9B7EC8",
+      美容費:"#C87EA8", 特別費:"#B89A4E", "投資・学習":"#4EAAB0", 書籍代:"#5BA882",
+    };
+    const CAT_BG = {
+      食費:"#FDF2EE", 交際費:"#FDF5EE", 日用品:"#EEF5FB", ファッション:"#F5F0FC",
+      美容費:"#FCF0F7", 特別費:"#FAF6EC", "投資・学習":"#EEF7F8", 書籍代:"#EEF7F3",
+    };
+    const T = {
+      bg:"#FAF8F5", card:"#FFFFFF", border:"#EDE9E3",
+      text:"#2C2825", sub:"#8A8278", muted:"#BCB6AE",
+      accent:"#C07A4F", accentBg:"#FDF2EB", accentLight:"#F8E8DC",
+      success:"#5BA882", danger:"#C95F45",
+    };
+
+    function fmt(n) { return "¥" + Math.round(n).toLocaleString("ja-JP"); }
+
+    function todayStr() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+    }
+
+    async function gasPost(payload) {
+      const res = await fetch(GAS_URL, { method:"POST", body: JSON.stringify(payload) });
+      return res.json();
+    }
+    async function gasGetToday(date) {
+      const res = await fetch(`${GAS_URL}?action=getTodayRecords&date=${date}`);
+      return res.json();
+    }
+
+    function App() {
+      const today    = new Date();
+      const [dateY, setDateY]   = useState(today.getFullYear());
+      const [dateM, setDateM]   = useState(today.getMonth() + 1);
+      const [dateDay, setDateDay] = useState(today.getDate());
+      const [category, setCategory] = useState("食費");
+      const [amount, setAmount]     = useState("");
+      const [memo, setMemo]         = useState("");
+      const [saving, setSaving]     = useState(false);
+      const [submitted, setSubmitted] = useState(false);
+      const [todayRecords, setTodayRecords] = useState([]);
+      const [loadingHistory, setLoadingHistory] = useState(false);
+      const [error, setError] = useState("");
+
+      const dateStr = `${dateY}-${String(dateM).padStart(2,"0")}-${String(dateDay).padStart(2,"0")}`;
+
+      // 今日の履歴を取得
+      useEffect(() => {
+        setLoadingHistory(true);
+        gasGetToday(dateStr)
+          .then(data => { if (data.records) setTodayRecords(data.records); })
+          .catch(() => {})
+          .finally(() => setLoadingHistory(false));
+      }, [dateStr]);
+
+      async function handleSubmit() {
+        if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) return;
+        setSaving(true);
+        setError("");
+        try {
+          await gasPost({ action:"addRecord", date:dateStr, category, amount:Number(amount), memo });
+          // 履歴を更新
+          setTodayRecords(prev => {
+            const existing = prev.find(r => r.category === category);
+            if (existing) {
+              return prev.map(r => r.category === category ? {...r, amount: r.amount + Number(amount)} : r);
+            }
+            return [...prev, { date:dateStr, category, amount:Number(amount), memo }];
+          });
+          setAmount("");
+          setMemo("");
+          setSubmitted(true);
+          setTimeout(() => setSubmitted(false), 2000);
+        } catch {
+          setError("保存に失敗しました。通信環境を確認してください。");
+        } finally {
+          setSaving(false);
+        }
+      }
+
+      const dayTotal = todayRecords.reduce((s,r) => s + r.amount, 0);
+      const daysInMonth = new Date(dateY, dateM, 0).getDate();
+
+      const card = { background:T.card, borderRadius:18, padding:20, marginBottom:14, boxShadow:"0 2px 16px rgba(80,60,40,0.07)" };
+      const inputBase = { width:"100%", background:T.bg, border:`1.5px solid ${T.border}`, borderRadius:11, padding:"11px 14px", color:T.text, fontSize:15, outline:"none", fontFamily:"inherit" };
+      const selectStyle = { ...inputBase, appearance:"none", WebkitAppearance:"none", textAlign:"center", fontWeight:600 };
+
+      return (
+        <div style={{minHeight:"100vh", background:T.bg, color:T.text, maxWidth:480, margin:"0 auto"}}>
+
+          {/* HEADER */}
+          <div style={{background:T.card, borderBottom:`1px solid ${T.border}`, padding:"18px 22px 16px", boxShadow:"0 1px 10px rgba(80,60,40,0.06)"}}>
+            <div style={{fontSize:11, color:T.muted, letterSpacing:3, textTransform:"uppercase", marginBottom:3}}>My Budget</div>
+            <div style={{fontSize:22, fontWeight:800, color:T.text, letterSpacing:-0.5}}>支出記録</div>
+          </div>
+
+          <div style={{padding:"16px"}}>
+
+            {/* エラー */}
+            {error && (
+              <div style={{background:T.danger, color:"#fff", borderRadius:12, padding:"12px 16px", marginBottom:14, fontSize:13, fontWeight:600, display:"flex", justifyContent:"space-between"}}>
+                <span>{error}</span>
+                <button onClick={()=>setError("")} style={{background:"none", border:"none", color:"#fff", fontSize:18}}>×</button>
+              </div>
+            )}
+
+            {/* 記録完了メッセージ */}
+            {submitted && (
+              <div style={{background:T.success, borderRadius:13, padding:"14px 18px", marginBottom:14, textAlign:"center", fontSize:15, fontWeight:700, color:"#fff", boxShadow:"0 4px 18px rgba(91,168,130,0.28)", animation:"slideDown 0.3s ease"}}>
+                記録しました ✓
+              </div>
+            )}
+
+            {/* 入力フォーム */}
+            <div style={card}>
+              <div style={{fontSize:13, color:T.sub, fontWeight:600, marginBottom:16}}>新しい支出を記録</div>
+
+              {/* 日付 */}
+              <div style={{marginBottom:14}}>
+                <label style={{fontSize:12, color:T.sub, display:"block", marginBottom:6, fontWeight:600}}>日付</label>
+                <div style={{display:"grid", gridTemplateColumns:"2fr 1.5fr 1.5fr", gap:8}}>
+                  <select value={dateY} onChange={e=>setDateY(Number(e.target.value))} style={selectStyle}>
+                    {[2024,2025,2026,2027].map(y => <option key={y} value={y}>{y}年</option>)}
+                  </select>
+                  <select value={dateM} onChange={e=>setDateM(Number(e.target.value))} style={selectStyle}>
+                    {Array.from({length:12},(_,i)=>i+1).map(m => <option key={m} value={m}>{m}月</option>)}
+                  </select>
+                  <select value={dateDay} onChange={e=>setDateDay(Number(e.target.value))} style={selectStyle}>
+                    {Array.from({length:daysInMonth},(_,i)=>i+1).map(d => <option key={d} value={d}>{d}日</option>)}
+                  </select>
+                </div>
+              </div>
+
+              {/* カテゴリ */}
+              <div style={{marginBottom:14}}>
+                <label style={{fontSize:12, color:T.sub, display:"block", marginBottom:6, fontWeight:600}}>カテゴリ</label>
+                <div style={{display:"flex", flexWrap:"wrap", gap:8}}>
+                  {CATEGORIES.map(c => (
+                    <button key={c} onClick={()=>setCategory(c)} style={{
+                      padding:"7px 14px", borderRadius:22,
+                      background: category===c ? CAT_COLORS[c] : CAT_BG[c],
+                      border: category===c ? "none" : `1.5px solid ${CAT_COLORS[c]}44`,
+                      color: category===c ? "#fff" : CAT_COLORS[c],
+                      fontSize:13, fontWeight:600,
+                      boxShadow: category===c ? `0 3px 12px ${CAT_COLORS[c]}40` : "none",
+                    }}>{c}</button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 金額 */}
+              <div style={{marginBottom:14}}>
+                <label style={{fontSize:12, color:T.sub, display:"block", marginBottom:6, fontWeight:600}}>金額（円）</label>
+                <div style={{position:"relative"}}>
+                  <span style={{position:"absolute", left:14, top:"50%", transform:"translateY(-50%)", fontSize:17, color:T.muted, fontWeight:600, pointerEvents:"none"}}>¥</span>
+                  <input type="number" value={amount} placeholder="0"
+                    onChange={e=>setAmount(e.target.value)}
+                    style={{...inputBase, paddingLeft:32, fontSize:24, fontWeight:800}} />
+                </div>
+              </div>
+
+              {/* メモ */}
+              <div style={{marginBottom:20}}>
+                <label style={{fontSize:12, color:T.sub, display:"block", marginBottom:6, fontWeight:600}}>メモ（任意）</label>
+                <input type="text" value={memo} placeholder="例：ランチ、コンビニ..."
+                  onChange={e=>setMemo(e.target.value)} style={inputBase} />
+              </div>
+
+              <button onClick={handleSubmit} disabled={saving} style={{
+                width:"100%", padding:15, borderRadius:13, border:"none",
+                background: saving ? "#D4A882" : T.accent,
+                color:"#fff", fontSize:16, fontWeight:700,
+                boxShadow: saving ? "none" : `0 4px 18px ${T.accent}44`,
+              }}>
+                {saving ? "保存中..." : "記録する"}
+              </button>
+            </div>
+
+            {/* 今日の履歴 */}
+            <div style={card}>
+              <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:14}}>
+                <div style={{fontSize:13, color:T.sub, fontWeight:600}}>
+                  {dateStr} の記録
+                </div>
+                {dayTotal > 0 && (
+                  <div style={{fontSize:15, fontWeight:800, color:T.accent}}>{fmt(dayTotal)}</div>
+                )}
+              </div>
+
+              {loadingHistory && (
+                <div style={{display:"flex", justifyContent:"center", padding:"16px 0"}}>
+                  <div style={{width:24, height:24, border:`2px solid ${T.border}`, borderTop:`2px solid ${T.accent}`, borderRadius:"50%", animation:"spin 0.8s linear infinite"}} />
+                </div>
+              )}
+
+              {!loadingHistory && todayRecords.length === 0 && (
+                <div style={{fontSize:14, color:T.muted, textAlign:"center", padding:"16px 0"}}>
+                  この日の記録はまだありません
+                </div>
+              )}
+
+              {!loadingHistory && todayRecords.map((r, i) => (
+                <div key={i} style={{display:"flex", justifyContent:"space-between", alignItems:"center", padding:"10px 0", borderBottom: i < todayRecords.length-1 ? `1px solid ${T.border}` : "none"}}>
+                  <div style={{display:"flex", alignItems:"center", gap:10}}>
+                    <div style={{width:30, height:30, borderRadius:9, background:CAT_BG[r.category], display:"flex", alignItems:"center", justifyContent:"center", fontSize:12, color:CAT_COLORS[r.category], fontWeight:700}}>
+                      {r.category[0]}
+                    </div>
+                    <div>
+                      <div style={{fontSize:14, color:T.text, fontWeight:500}}>{r.category}</div>
+                      {r.memo && <div style={{fontSize:11, color:T.muted, marginTop:1}}>{r.memo}</div>}
+                    </div>
+                  </div>
+                  <span style={{fontSize:15, fontWeight:700, color:CAT_COLORS[r.category]}}>{fmt(r.amount)}</span>
+                </div>
+              ))}
+            </div>
+
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
